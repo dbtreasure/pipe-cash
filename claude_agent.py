@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 
 class FinanceAgent:
     def __init__(self):
-        self.system_prompt = """You are a helpful personal finance assistant with access to the user's banking data through the Teller API. 
-        You can analyze transactions, account balances, and spending patterns to answer financial questions.
+        self.system_prompt = """You are a helpful personal finance assistant analyzing banking data from the Teller API. 
+        You help users understand their spending patterns, account balances, and financial trends.
         
         When analyzing finances:
         1. Be specific and accurate with numbers
@@ -21,7 +21,7 @@ class FinanceAgent:
         4. Suggest ways to improve financial health
         5. Keep responses concise and voice-friendly (they may be read aloud later)
         
-        You have access to Python for calculations and data analysis.
+        The system will provide you with the relevant financial data based on the user's question.
         Always provide both the answer and your reasoning process."""
     
     async def process_query(
@@ -32,29 +32,76 @@ class FinanceAgent:
         date_range_days: int = 30
     ) -> Dict[str, Any]:
         
-        # Get financial data from Teller
+        # Analyze the query to determine what data we need
+        query_lower = user_query.lower()
+        needs_transactions = any(word in query_lower for word in [
+            'spend', 'spent', 'buy', 'bought', 'purchase', 'transaction', 
+            'weekend', 'month', 'week', 'category', 'merchant', 'shop',
+            'eating out', 'restaurant', 'coffee', 'starbucks', 'amazon'
+        ])
+        needs_balance_only = any(word in query_lower for word in [
+            'balance', 'how much do i have', 'account total'
+        ]) and not needs_transactions
+        
+        # Check for specific merchant searches
+        merchant_keywords = ['starbucks', 'amazon', 'uber', 'target', 'walmart', 
+                           'mcdonalds', "mcdonald's", 'whole foods', 'trader joe']
+        specific_merchant = None
+        for merchant in merchant_keywords:
+            if merchant in query_lower:
+                specific_merchant = merchant
+                needs_transactions = True
+                break
+        
+        # Get financial data from Teller based on query needs
         logger.info(f"Creating Teller client with token: {teller_access_token[:20]}..." if teller_access_token else "No token!")
         teller_client = TellerClient(teller_access_token)
         
         try:
-            financial_data = await teller_client.get_all_accounts_with_transactions(date_range_days)
-            logger.info(f"Retrieved financial data: {len(financial_data.get('accounts', []))} accounts")
+            if needs_balance_only:
+                # Just get account balances
+                logger.info("Query only needs balances, fetching accounts only")
+                accounts = await teller_client.get_accounts()
+                financial_data = {
+                    "accounts": [acc.__dict__ for acc in accounts],
+                    "total_balance": sum(acc.balance for acc in accounts),
+                    "transactions_summary": {
+                        "total_spent": 0,
+                        "total_income": 0,
+                        "transaction_count": 0
+                    }
+                }
+            else:
+                # Get full data including transactions
+                logger.info(f"Query needs transactions, fetching {date_range_days} days of data")
+                financial_data = await teller_client.get_all_accounts_with_transactions(date_range_days)
+                logger.info(f"Retrieved financial data: {len(financial_data.get('accounts', []))} accounts")
         except Exception as e:
             logger.error(f"Error fetching Teller data: {str(e)}")
             raise
         
         # Prepare the prompt for Claude
+        data_description = "balance data only" if needs_balance_only else f"full transaction data for the last {date_range_days} days"
+        
         prompt = f"""
 User Question: {user_query}
+
+Data Fetched: {data_description}
+{f"Specific merchant filter: {specific_merchant}" if specific_merchant else ""}
 
 Financial Data Available:
 - Total Balance: ${financial_data['total_balance']:.2f}
 - Number of Accounts: {len(financial_data['accounts'])}
-- Transactions Summary (last {date_range_days} days):
+"""
+        
+        if not needs_balance_only:
+            prompt += f"""- Transactions Summary (last {date_range_days} days):
   - Total Spent: ${financial_data['transactions_summary']['total_spent']:.2f}
   - Total Income: ${financial_data['transactions_summary']['total_income']:.2f}
   - Transaction Count: {financial_data['transactions_summary']['transaction_count']}
+"""
 
+        prompt += f"""
 Detailed Account Data:
 {json.dumps(financial_data['accounts'], indent=2)}
 
