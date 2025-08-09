@@ -54,6 +54,7 @@ class FinanceQueryResponse(BaseModel):
     reasoning: Optional[str] = Field(None, description="Step-by-step reasoning")
     data_used: Optional[Dict[str, Any]] = Field(None, description="Summary of data analyzed")
     suggestions: Optional[List[str]] = Field(None, description="Follow-up suggestions")
+    plot: Optional[str] = Field(None, description="Filename of generated plot if applicable")
     
     
 class TellerAccount(BaseModel):

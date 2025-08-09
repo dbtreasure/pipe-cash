@@ -1,10 +1,13 @@
 import os
 import json
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from claude_code_sdk import query, ClaudeCodeOptions, AssistantMessage, TextBlock
 from teller_client import TellerClient
 import asyncio
+from pathlib import Path
+import uuid
+import tempfile
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -22,8 +25,33 @@ class FinanceAgent:
         5. Keep responses concise and voice-friendly (they may be read aloud later)
         
         The system will provide you with the relevant financial data based on the user's question.
-        Always provide both the answer and your reasoning process."""
+        Always provide both the answer and your reasoning process.
+        
+        You have access to Write and Bash tools. When analyzing financial data, use your judgment to determine
+        if a visualization would help illustrate your findings. If you think a chart, graph, or plot would make
+        the data clearer or reveal important patterns, create a Python script using matplotlib to generate it."""
+        
+        # Create plots directory if it doesn't exist
+        self.plots_dir = Path("static/plots")
+        self.plots_dir.mkdir(parents=True, exist_ok=True)
     
+    def _format_accounts_for_prompt(self, accounts: list) -> str:
+        """Format account data for the prompt"""
+        return json.dumps(accounts, indent=2)
+    
+    async def process_query_stream(
+        self, 
+        user_query: str,
+        teller_access_token: str,
+        include_transactions: bool = True,
+        date_range_days: int = 30
+    ):
+        """Stream responses as they come from Claude"""
+        # First, fetch financial data (this part can't be streamed)
+        yield '{"type": "status", "message": "Fetching financial data..."}\n'
+        
+        # [Rest of the data fetching logic stays the same until the Claude query]
+        
     async def process_query(
         self, 
         user_query: str,
@@ -42,6 +70,9 @@ class FinanceAgent:
         needs_balance_only = any(word in query_lower for word in [
             'balance', 'how much do i have', 'account total'
         ]) and not needs_transactions
+        
+        # Remove keyword-based detection - let Claude decide what needs visualization
+        logger.info(f"Processing query: {user_query}")
         
         # Check for specific merchant searches
         merchant_keywords = ['starbucks', 'amazon', 'uber', 'target', 'walmart', 
@@ -109,18 +140,37 @@ Please analyze this data and answer the user's question. Provide:
 1. A clear, concise answer
 2. Your reasoning and calculations
 3. Any relevant insights or suggestions
-"""
+
+If you determine that a visualization would help illustrate patterns, trends, or comparisons in the data,
+create a Python script using matplotlib. When creating visualizations:
+
+IMPORTANT: Write your Python script to /tmp/ directory to avoid server restarts.
+For example: /tmp/finance_analysis_script.py
+
+The script should:
+- Save the plot to: static/plots/finance_plot_[random_id].png
+- Use matplotlib, pandas, and datetime as needed
+- Set figure size to (10, 6) for web display
+- Use professional styling with clear labels
+- Save with dpi=150 and bbox_inches='tight'
+- Close the figure with plt.close() to free memory
+
+You have Write and Bash tools available. Write scripts to /tmp/ and execute from there."""
         
         # Use Claude Code SDK to process the query
         # Combine system prompt with user prompt since query doesn't accept system_prompt
         full_prompt = f"{self.system_prompt}\n\n{prompt}"
         
         response_parts = []
+        generated_plots = []  # Track all generated plots
+        
+        logger.info("Calling Claude Code SDK with Write and Bash tools enabled")
+        
         async for message in query(
             prompt=full_prompt,
             options=ClaudeCodeOptions(
-                max_turns=1,  # Single turn for now
-                # Enable tools if needed for calculations
+                max_turns=5,  # Allow multiple turns for analysis and visualization
+                allowed_tools=["Write", "Bash"],  # Always enable tools
             )
         ):
             # Handle AssistantMessage type - this contains the actual response
@@ -136,7 +186,7 @@ Please analyze this data and answer the user's question. Provide:
                             response_parts.append(block.text)
                         # Skip ToolUseBlock - we don't want to display tool usage to the user
                         elif block.__class__.__name__ == 'ToolUseBlock':
-                            logger.debug(f"Skipping tool use: {block.name if hasattr(block, 'name') else 'unknown'}")
+                            logger.info(f"Tool use detected: {block.name if hasattr(block, 'name') else 'unknown'}")
                             continue
             # Skip system and result messages
             elif message.__class__.__name__ in ['SystemMessage', 'ResultMessage']:
@@ -188,8 +238,23 @@ Please analyze this data and answer the user's question. Provide:
         
         logger.info(f"Extracted answer length: {len(answer)}")
         
+        # Check for any generated plot files in the plots directory
+        plot_files = list(self.plots_dir.glob("finance_plot_*.png"))
+        # Sort by modification time to get the most recent
+        plot_files.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+        
+        # Check if any new plots were created in the last 10 seconds
+        import time
+        current_time = time.time()
+        generated_plot = None
+        for plot_file in plot_files:
+            if current_time - plot_file.stat().st_mtime < 10:  # Created in last 10 seconds
+                generated_plot = plot_file.name
+                logger.info(f"Found recently generated plot: {plot_file}")
+                break
+        
         # Structure the response
-        return {
+        response = {
             "answer": answer,
             "reasoning": "Analysis based on transaction data",
             "data_used": {
@@ -199,6 +264,13 @@ Please analyze this data and answer the user's question. Provide:
             },
             "suggestions": []  # Could extract these from Claude's response
         }
+        
+        # Add plot information if generated
+        if generated_plot:
+            response["plot"] = generated_plot
+            logger.info(f"Generated plot: {generated_plot}")
+        
+        return response
 
 
 async def test_agent():

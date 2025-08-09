@@ -49,8 +49,9 @@ def main():
     print("🚀 Starting Pipe Cash development servers...")
     
     # Start API server with reload (output to terminal)
+    # Add timeout-keep-alive to prevent timeouts during long Claude operations
     api_process = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "api:app", "--reload", "--host", "0.0.0.0", "--port", "8100"],
+        [sys.executable, "-m", "uvicorn", "api:app", "--reload", "--host", "0.0.0.0", "--port", "8100", "--timeout-keep-alive", "300"],
         text=True
     )
     

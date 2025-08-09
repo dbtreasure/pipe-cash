@@ -34,6 +34,10 @@ dependencies = [
     "pydantic-settings>=2.1.0",
     "email-validator>=2.2.0",
     
+    # Data visualization
+    "matplotlib>=3.8.0",
+    "pandas>=2.2.0",
+    
     # Future voice support
     # Note: pipecat-ai has dependencies that conflict with Python 3.11
     # Install separately when needed: uv pip install pipecat-ai

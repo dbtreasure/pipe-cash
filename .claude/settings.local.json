@@ -9,7 +9,8 @@
       "Bash(curl:*)",
       "Bash(source:*)",
       "Bash(python:*)",
-      "WebFetch(domain:teller.io)"
+      "WebFetch(domain:teller.io)",
+      "WebFetch(domain:github.com)"
     ],
     "deny": []
   }
